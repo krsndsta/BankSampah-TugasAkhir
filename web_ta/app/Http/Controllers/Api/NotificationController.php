@@ -21,7 +21,7 @@ class NotificationController extends Controller
         })
             ->where('created_at', '>=', $threeDaysAgo)
             ->orderBy('sent_at', 'desc')
-            ->limit(6)
+            ->limit(4)
             ->get();
 
 

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mobile_ta/services/auth_service.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../widget/warga_main_widget.dart';
 
@@ -28,7 +28,9 @@ class _WargaTarikSaldoPageState extends State<WargaTarikSaldoPage> {
   String? metodeTarik;
   final TextEditingController pesanController = TextEditingController();
   final TextEditingController rekeningController = TextEditingController();
+  final TextEditingController jumlahSaldoController = TextEditingController();
   bool isLoading = false;
+  String? errorMessage;
 
   String formatRupiah(int number) {
     return NumberFormat.currency(
@@ -56,18 +58,59 @@ class _WargaTarikSaldoPageState extends State<WargaTarikSaldoPage> {
     return rekeningController.text.isNotEmpty;
   }
 
-  Future<void> storePengajuanSetorLangsung() async {
+  void handleJumlahSaldoChange(String value) {
     setState(() {
-      isLoading = true;
-    });
+      errorMessage = null;
+      if (value.isEmpty) {
+        selectedSaldo = null;
+        return;
+      }
 
-    final prefs = await SharedPreferences.getInstance();
-    final String? token = prefs.getString('token');
+      final parsedValue = int.tryParse(value);
+      if (parsedValue == null) {
+        errorMessage = 'Masukkan angka yang valid';
+        selectedSaldo = null;
+        return;
+      }
+
+      if (parsedValue < 25000) {
+        errorMessage = 'Minimal penarikan Rp 25.000';
+        selectedSaldo = null;
+        return;
+      }
+
+      if (parsedValue > (widget.saldo?['total_saldo'] ?? 0)) {
+        errorMessage = 'Jumlah melebihi saldo Anda';
+        selectedSaldo = null;
+        return;
+      }
+
+      final totalPermintaan = widget.permintaanSaldo + parsedValue;
+      if (totalPermintaan > (widget.saldo?['total_saldo'] ?? 0)) {
+        errorMessage = 'Total permintaan melebihi saldo Anda';
+        selectedSaldo = null;
+        return;
+      }
+
+      selectedSaldo = parsedValue;
+    });
+  }
+
+  Future<void> storePengajuanSetorLangsung() async {
+    if (mounted) setState(() => isLoading = true);
+
+    final authService = AuthService();
+    final token = await authService.getToken();
 
     if (token == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Token tidak ditemukan. Silakan login ulang.')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Token tidak ditemukan. Silakan login ulang.'),
+          ),
+        );
+        setState(() => isLoading = false);
+      }
       return;
     }
 
@@ -88,46 +131,56 @@ class _WargaTarikSaldoPageState extends State<WargaTarikSaldoPage> {
         }),
       );
 
-      final responseData = jsonDecode(response.body);
-
       if (response.statusCode == 200 || response.statusCode == 201) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              responseData['message'] ??
-                  'Berhasil mengirim Permintaan Tarik Saldo',
+        final responseData = jsonDecode(response.body);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                responseData['message'] ??
+                    'Berhasil mengirim Permintaan Tarik Saldo',
+              ),
             ),
-          ),
-        );
-
-        Navigator.pushAndRemoveUntil(
-          context,
-          MaterialPageRoute(
-            builder: (context) => const WargaMainWrapper(initialMenu: 3),
-          ),
-          (Route<dynamic> route) => false,
-        );
+          );
+          Navigator.pushAndRemoveUntil(
+            context,
+            MaterialPageRoute(
+              builder: (context) => const WargaMainWrapper(initialMenu: 3),
+            ),
+            (Route<dynamic> route) => false,
+          );
+        }
+      } else if (response.statusCode == 401) {
+        final refreshed = await authService.refreshToken();
+        if (refreshed) {
+          await storePengajuanSetorLangsung();
+        }
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(responseData['message'] ?? 'Gagal mengirim')),
-        );
+        final responseData = jsonDecode(response.body);
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(responseData['message'] ?? 'Gagal mengirim'),
+            ),
+          );
+        }
       }
     } catch (e) {
-      print("Error: $e");
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Terjadi kesalahan, coba lagi.')));
+      debugPrint("Error: $e");
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Terjadi kesalahan, coba lagi.')),
+        );
+      }
     } finally {
-      setState(() {
-        isLoading = false;
-      });
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final int totalSaldo = widget.saldo?['total_saldo'] ?? 0;
-    final bool saldoCukup = totalSaldo >= 20000;
+    final bool saldoCukup = totalSaldo >= 25000;
 
     return Scaffold(
       appBar: AppBar(
@@ -227,10 +280,25 @@ class _WargaTarikSaldoPageState extends State<WargaTarikSaldoPage> {
                   ),
                 ),
                 items:
-                    ['Dana', 'ShopeePay', 'BNI', 'BCA'].map((String value) {
+                    [
+                      {'display': 'Dana', 'value': 'Dana'},
+                      {'display': 'ShopeePay', 'value': 'ShopeePay'},
+                      {
+                        'display': 'Bank Negara Indonesia (BNI)',
+                        'value': 'BNI',
+                      },
+                      {'display': 'Bank Central Asia (BCA)', 'value': 'BCA'},
+                      {
+                        'display': 'Bank Rakyat Indonesia (BRI)',
+                        'value': 'BRI',
+                      },
+                    ].map<DropdownMenuItem<String>>((item) {
                       return DropdownMenuItem<String>(
-                        value: value,
-                        child: Text(value, style: GoogleFonts.poppins()),
+                        value: item['value']!,
+                        child: Text(
+                          item['display']!,
+                          style: GoogleFonts.poppins(),
+                        ),
                       );
                     }).toList(),
                 onChanged: handleMetodeChange,
@@ -265,60 +333,103 @@ class _WargaTarikSaldoPageState extends State<WargaTarikSaldoPage> {
               const SizedBox(height: 16),
 
               Text(
-                "Pilih Jumlah Saldo:",
+                "Jumlah Saldo yang Akan Ditarik:",
                 style: GoogleFonts.poppins(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
+
               if (!saldoCukup)
-                ElevatedButton(
-                  onPressed: null,
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.grey.shade300,
-                    foregroundColor: Colors.grey,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
-                    "Saldo minimal Rp.20.000",
-                    style: GoogleFonts.poppins(),
+                    "Saldo minimal Rp. 25.000",
+                    style: GoogleFonts.poppins(
+                      color: Colors.red,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 )
               else
-                Wrap(
-                  spacing: 10,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    for (int value in [totalSaldo ~/ 2, totalSaldo])
-                      ElevatedButton(
-                        onPressed:
-                            (widget.permintaanSaldo + value <= totalSaldo)
-                                ? () => setState(() => selectedSaldo = value)
-                                : null,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor:
-                              selectedSaldo == value
-                                  ? Color(0xFF128d54)
-                                  : (widget.permintaanSaldo + value <=
-                                          totalSaldo
-                                      ? Colors.grey.shade300
-                                      : Colors.grey.shade200),
-                          foregroundColor:
-                              selectedSaldo == value
-                                  ? Colors.white
-                                  : Colors.black,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          elevation: selectedSaldo == value ? 2 : 0,
+                    TextField(
+                      controller: jumlahSaldoController,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        hintText: "Masukkan jumlah saldo",
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
                         ),
+                        suffixText: "Rp",
+                        hintStyle: GoogleFonts.poppins(),
+                      ),
+                      style: GoogleFonts.poppins(),
+                      onChanged: handleJumlahSaldoChange,
+                    ),
+                    if (errorMessage != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
                         child: Text(
-                          formatRupiah(value),
-                          style: GoogleFonts.poppins(),
+                          errorMessage!,
+                          style: GoogleFonts.poppins(
+                            color: Colors.red,
+                            fontSize: 13,
+                          ),
                         ),
                       ),
+                    const SizedBox(height: 12),
+                    Text(
+                      "Pilihan cepat:",
+                      style: GoogleFonts.poppins(
+                        fontSize: 14,
+                        color: Colors.black54,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 10,
+                      children: [
+                        for (int value in [totalSaldo ~/ 2, totalSaldo])
+                          ElevatedButton(
+                            onPressed:
+                                (widget.permintaanSaldo + value <= totalSaldo)
+                                    ? () {
+                                      setState(() {
+                                        selectedSaldo = value;
+                                        jumlahSaldoController.text =
+                                            value.toString();
+                                        errorMessage = null;
+                                      });
+                                    }
+                                    : null,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor:
+                                  selectedSaldo == value
+                                      ? Color(0xFF128d54)
+                                      : (widget.permintaanSaldo + value <=
+                                              totalSaldo
+                                          ? Colors.grey.shade300
+                                          : Colors.grey.shade200),
+                              foregroundColor:
+                                  selectedSaldo == value
+                                      ? Colors.white
+                                      : Colors.black,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              elevation: selectedSaldo == value ? 2 : 0,
+                            ),
+                            child: Text(
+                              formatRupiah(value),
+                              style: GoogleFonts.poppins(),
+                            ),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               const SizedBox(height: 20),
@@ -352,7 +463,8 @@ class _WargaTarikSaldoPageState extends State<WargaTarikSaldoPage> {
                       saldoCukup &&
                               selectedSaldo != null &&
                               metodeTarik != null &&
-                              isRekeningValid
+                              isRekeningValid &&
+                              errorMessage == null
                           ? storePengajuanSetorLangsung
                           : null,
                   style: ElevatedButton.styleFrom(
@@ -363,13 +475,16 @@ class _WargaTarikSaldoPageState extends State<WargaTarikSaldoPage> {
                     ),
                     elevation: 2,
                   ),
-                  child: Text(
-                    "Kirim Permintaan Tarik Saldo",
-                    style: GoogleFonts.poppins(
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
-                  ),
+                  child:
+                      isLoading
+                          ? CircularProgressIndicator(color: Colors.white)
+                          : Text(
+                            "Kirim Permintaan Tarik Saldo",
+                            style: GoogleFonts.poppins(
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
                 ),
               ),
             ],

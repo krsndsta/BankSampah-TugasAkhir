@@ -16,7 +16,8 @@
 <body>
     <section class="bg-gray-100 h-screen ">
         <div class="grid lg:grid-cols-2 h-full">
-            <div class="bg-cover bg-center" style="background-image: url('img/wallpaper.jpg')">
+            <div class="bg-cover bg-center"
+                style="background-image: url('https://i.pinimg.com/736x/03/70/58/03705861eaba977a7c83b8732a54e72d.jpg')">
                 <div class="flex items-end justify-center h-full p-2">
                     <p class="text-white text-lg">Copyright © All rights reserved.</p>
                 </div>
@@ -59,8 +60,6 @@
 
         </div>
     </section>
-
-
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.2.3/dist/js/bootstrap.bundle.min.js"
         integrity="sha384-kenU1KFdBIe4zVF0s0G1M5b4hcpxyD9F7jL+jjXkk+Q2h455rYXK/7HAuoJl+0I4" crossorigin="anonymous">
     </script>

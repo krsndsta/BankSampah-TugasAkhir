@@ -4,10 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:http/http.dart' as http;
-import 'package:mobile_ta/constants/constants.dart';
 import 'package:mobile_ta/pages/petugas/setor_langsung/petugas_setor_langsung_konfirmasi.dart';
+import 'package:mobile_ta/services/auth_service.dart';
 import 'package:mobile_ta/widget/petugas_main_widget.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 class PetugasSetorLangsungBaru extends StatefulWidget {
   final int id;
@@ -46,38 +45,79 @@ class _PetugasSetorLangsungBaruState extends State<PetugasSetorLangsungBaru> {
   }
 
   Future<void> fetchJenisSampah() async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token');
+    final authService = AuthService();
+    final token = await authService.getToken();
+
     if (token == null) {
       debugPrint('Token tidak ditemukan');
       return;
     }
-    final response = await http.get(
-      Uri.parse('${dotenv.env['URL']}/jenis-sampah'),
-      headers: {'Authorization': 'Bearer $token', 'Accept': 'application/json'},
-    );
-    if (response.statusCode == 200) {
-      final json = jsonDecode(response.body);
-      setState(() {
-        _jenisSampahOptions = List<Map<String, dynamic>>.from(json['data']);
-      });
-    } else {
-      debugPrint('Gagal ambil data jenis sampah: ${response.body}');
+
+    try {
+      final response = await http.get(
+        Uri.parse('${dotenv.env['URL']}/jenis-sampah'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      );
+
+      if (response.statusCode == 200) {
+        final json = jsonDecode(response.body);
+        if (mounted) {
+          setState(() {
+            _jenisSampahOptions = List<Map<String, dynamic>>.from(json['data']);
+          });
+        }
+      } else if (response.statusCode == 401) {
+        final refreshed = await authService.refreshToken();
+        if (refreshed) {
+          await fetchJenisSampah();
+        }
+      } else {
+        debugPrint('Gagal ambil data jenis sampah: ${response.body}');
+      }
+    } catch (e) {
+      debugPrint('Error in fetchJenisSampah: $e');
     }
   }
 
   Future<void> fetchPengajuanSetor() async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('token') ?? '';
-    final resp = await http.get(
-      Uri.parse('${dotenv.env['URL']}/setor-langsung/${widget.id}'),
-      headers: {'Authorization': 'Bearer $token', 'Accept': 'application/json'},
-    );
-    if (resp.statusCode == 200) {
-      final data = jsonDecode(resp.body)['data'];
-      setState(() => pengajuanSetor = data);
-    } else {
-      throw Exception('fetchPengajuanSetor failed');
+    final authService = AuthService();
+    final token = await authService.getToken();
+
+    if (token == null) {
+      debugPrint('Token tidak ditemukan');
+      return;
+    }
+
+    try {
+      final resp = await http.get(
+        Uri.parse('${dotenv.env['URL']}/setor-langsung/${widget.id}'),
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      );
+
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body)['data'];
+        if (mounted) {
+          setState(() => pengajuanSetor = data);
+        }
+      } else if (resp.statusCode == 401) {
+        final refreshed = await authService.refreshToken();
+        if (refreshed) {
+          await fetchPengajuanSetor();
+        } else {
+          throw Exception('fetchPengajuanSetor failed: Session expired');
+        }
+      } else {
+        throw Exception('fetchPengajuanSetor failed');
+      }
+    } catch (e) {
+      debugPrint('Error in fetchPengajuanSetor: $e');
+      rethrow;
     }
   }
 
@@ -201,17 +241,10 @@ class _PetugasSetorLangsungBaruState extends State<PetugasSetorLangsungBaru> {
             ),
             SizedBox(height: 8),
             Container(
-              padding: const EdgeInsets.all(12),
+              padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.green.withOpacity(0.10),
-                    blurRadius: 16,
-                    offset: Offset(0, 6),
-                  ),
-                ],
+                color: Color(0xFF8fd14f).withOpacity(0.15),
+                borderRadius: BorderRadius.circular(14),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -227,7 +260,7 @@ class _PetugasSetorLangsungBaruState extends State<PetugasSetorLangsungBaru> {
                           ),
                         ),
                       ),
-                      SizedBox(width: 8),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           'Berat (kg)',
@@ -236,109 +269,164 @@ class _PetugasSetorLangsungBaruState extends State<PetugasSetorLangsungBaru> {
                           ),
                         ),
                       ),
-                      SizedBox(width: 8),
-                      SizedBox(width: 40), // Space for delete button
+                      const SizedBox(width: 40),
                     ],
                   ),
-                  SizedBox(height: 8),
+                  const SizedBox(height: 8),
                   ..._jenisSampahList.asMap().entries.map((entry) {
                     final index = entry.key;
                     final item = entry.value;
+
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 8.0),
-                      child: Row(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            flex: 2,
-                            child: DropdownButtonFormField<int>(
-                              value: item['jenis_sampah_id'],
-                              hint: Text(
-                                'Pilih jenis',
-                                style: GoogleFonts.poppins(fontSize: 16),
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 2,
+                                child: DropdownButtonFormField<int>(
+                                  value: item['jenis_sampah_id'],
+                                  hint: Text(
+                                    'Pilih jenis',
+                                    style: GoogleFonts.poppins(),
+                                  ),
+                                  items:
+                                      _jenisSampahOptions.map((option) {
+                                        return DropdownMenuItem<int>(
+                                          value: option['id'],
+                                          child: Text(
+                                            option['nama_sampah'],
+                                            style: GoogleFonts.poppins(),
+                                          ),
+                                        );
+                                      }).toList(),
+                                  onChanged: (value) {
+                                    setState(() {
+                                      _jenisSampahList[index]['jenis_sampah_id'] =
+                                          value;
+                                    });
+                                  },
+                                  decoration: InputDecoration(
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 10,
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                ),
                               ),
-                              items:
-                                  _jenisSampahOptions.map((option) {
-                                    return DropdownMenuItem<int>(
-                                      value: option['id'],
-                                      child: Text(option['nama_sampah']),
-                                    );
-                                  }).toList(),
-                              onChanged: (value) {
-                                setState(() {
-                                  _jenisSampahList[index]['jenis_sampah_id'] =
-                                      value;
-                                });
-                              },
-                            ),
-                          ),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: TextFormField(
-                              keyboardType: TextInputType.numberWithOptions(
-                                decimal: true,
-                              ),
-                              decoration: InputDecoration(
-                                hintText: 'Berat',
-                                hintStyle: GoogleFonts.poppins(fontSize: 16),
-                                errorText:
-                                    _jenisSampahList[index]['error'] ?? null,
-                              ),
-                              onChanged: (value) {
-                                final parsed = double.tryParse(value);
-                                String? error;
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: TextFormField(
+                                  initialValue: item['berat']?.toString(),
+                                  keyboardType: TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText: 'Berat',
+                                    hintStyle: GoogleFonts.poppins(),
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 10,
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                  ),
+                                  style: GoogleFonts.poppins(),
+                                  onChanged: (value) {
+                                    final parsed = double.tryParse(value);
+                                    String? error;
 
-                                if (parsed == null) {
-                                  error = 'Harus berupa angka';
-                                } else if (parsed < 0.5) {
-                                  error = 'Minimum 0.5 kg';
-                                } else if (parsed > 50) {
-                                  error = 'Maksimum 50 kg';
-                                } else if (!RegExp(
-                                  r'^\d+(\.\d)?$',
-                                ).hasMatch(value)) {
-                                  error = 'Maksimal 1 angka desimal';
-                                }
+                                    if (value.isEmpty) {
+                                      error = null;
+                                    } else if (parsed == null) {
+                                      error = 'Harus berupa angka';
+                                    } else if (parsed < 0.5) {
+                                      error = 'Minimum 0.5 kg';
+                                    } else if (parsed > 50) {
+                                      error = 'Maksimum 50 kg';
+                                    } else if (!RegExp(
+                                      r'^\d+(\.\d{1,2})?$',
+                                    ).hasMatch(value)) {
+                                      error = 'Maksimal 2 angka desimal';
+                                    }
 
-                                setState(() {
-                                  if (error != null) {
-                                    _jenisSampahList[index]['berat'] = null;
-                                    _jenisSampahList[index]['error'] = error;
-                                  } else {
-                                    _jenisSampahList[index]['berat'] = parsed;
-                                    _jenisSampahList[index]['error'] = null;
-                                  }
-                                });
-                              },
+                                    setState(() {
+                                      if (error != null) {
+                                        _jenisSampahList[index]['berat'] = null;
+                                        _jenisSampahList[index]['error'] =
+                                            error;
+                                      } else {
+                                        _jenisSampahList[index]['berat'] =
+                                            parsed;
+                                        _jenisSampahList[index]['error'] = null;
+                                      }
+                                    });
+                                  },
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(
+                                  Icons.delete,
+                                  color: Colors.red,
+                                ),
+                                onPressed: () => _removeJenisSampah(index),
+                              ),
+                            ],
+                          ),
+                          if (item['error'] != null)
+                            Container(
+                              margin: const EdgeInsets.only(top: 4),
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 6,
+                                horizontal: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.red.withOpacity(0.08),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                item['error'],
+                                style: GoogleFonts.poppins(
+                                  color: Colors.red.shade700,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
                             ),
-                          ),
-                          SizedBox(width: 8),
-                          IconButton(
-                            icon: Icon(Icons.delete, color: Colors.red),
-                            onPressed: () => _removeJenisSampah(index),
-                          ),
                         ],
                       ),
                     );
                   }).toList(),
-                  SizedBox(height: 8),
                   TextButton.icon(
                     onPressed: () {
                       setState(() {
                         _jenisSampahList.add({
                           'jenis_sampah_id': null,
                           'berat': null,
+                          'error': null,
                         });
                       });
                     },
                     icon: Icon(Icons.add, color: Color(0xFF128d54)),
                     label: Text(
                       'Tambah Jenis Sampah',
-                      style: GoogleFonts.poppins(color: Color(0xFF128d54)),
+                      style: GoogleFonts.poppins(
+                        color: Color(0xFF128d54),
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                 ],
               ),
             ),
+
             SizedBox(height: 20),
             Center(
               child: ElevatedButton(

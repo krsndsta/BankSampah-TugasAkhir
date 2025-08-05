@@ -3,12 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
-import 'package:mobile_ta/constants/constants.dart';
+import 'package:mobile_ta/services/auth_service.dart';
 import 'package:mobile_ta/widget/petugas_main_widget.dart';
 import 'package:path/path.dart' as Path;
-import 'package:shared_preferences/shared_preferences.dart';
 
 class PetugasTambahProfilPage extends StatefulWidget {
   const PetugasTambahProfilPage({super.key});
@@ -81,15 +81,26 @@ class _PetugasTambahProfilPageState extends State<PetugasTambahProfilPage> {
   }
 
   Future<void> _submitForm() async {
-    setState(() => _isLoading = true);
+    if (mounted) setState(() => _isLoading = true);
+
+    final authService = AuthService();
+    final token = await authService.getToken();
+
+    if (token == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Token tidak ditemukan')));
+        setState(() => _isLoading = false);
+      }
+      return;
+    }
 
     try {
-      SharedPreferences prefs = await SharedPreferences.getInstance();
-      String? token = prefs.getString('token');
-
       var uri = Uri.parse('${dotenv.env['URL']}/profil');
       var request = http.MultipartRequest('POST', uri);
       request.headers['Authorization'] = 'Bearer $token';
+      request.headers['Accept'] = 'application/json';
 
       request.fields['nama_pengguna'] = _namapenggunaController.text;
       request.fields['alamat_pengguna'] = _alamatpenggunaController.text;
@@ -123,6 +134,11 @@ class _PetugasTambahProfilPageState extends State<PetugasTambahProfilPage> {
             (Route<dynamic> route) => false,
           );
         }
+      } else if (response.statusCode == 401) {
+        final refreshed = await authService.refreshToken();
+        if (refreshed) {
+          await _submitForm();
+        }
       } else {
         final resData = await response.stream.bytesToString();
         final json = jsonDecode(resData);
@@ -140,6 +156,71 @@ class _PetugasTambahProfilPageState extends State<PetugasTambahProfilPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error: ${e.toString()}'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _getCurrentLocation() async {
+    setState(() => _isLoading = true);
+
+    try {
+      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Lokasi tidak aktif. Mohon aktifkan lokasi.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+        if (permission == LocationPermission.denied) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Izin lokasi ditolak'),
+                backgroundColor: Colors.red,
+              ),
+            );
+          }
+          return;
+        }
+      }
+      if (permission == LocationPermission.deniedForever) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Izin lokasi ditolak permanen. Mohon aktifkan manual di pengaturan aplikasi.',
+              ),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return;
+      }
+
+      Position position = await Geolocator.getCurrentPosition();
+      setState(() {
+        _koordinatpenggunaController.text =
+            '${position.latitude}, ${position.longitude}';
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal mendapatkan lokasi: ${e.toString()}'),
             backgroundColor: Colors.red,
           ),
         );
@@ -216,15 +297,30 @@ class _PetugasTambahProfilPageState extends State<PetugasTambahProfilPage> {
                     _koordinatpenggunaController,
                   ),
                   const SizedBox(height: 12),
-                  // ClipRRect(
-                  //   borderRadius: BorderRadius.circular(12),
-                  //   child: Image.network(
-                  //     "https://i.pinimg.com/736x/b0/79/09/b079096855c0edbaba47d93c67f18853.jpg",
-                  //     height: 150,
-                  //     width: double.infinity,
-                  //     fit: BoxFit.cover,
-                  //   ),
-                  // ),
+                  SizedBox(
+                    width: double.infinity, // Agar tombol memenuhi lebar
+                    child: ElevatedButton.icon(
+                      icon: const Icon(Icons.location_on, size: 20),
+                      label: const Text('Lokasi Terkini'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: Colors.greenAccent.shade400,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed:
+                          _isLoading
+                              ? null
+                              : () async {
+                                setState(() => _isLoading = true);
+                                await _getCurrentLocation();
+                                setState(() => _isLoading = false);
+                              },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                 ],
               ),
             ),
