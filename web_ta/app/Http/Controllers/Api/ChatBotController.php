@@ -21,6 +21,6 @@ class ChatBotController extends Controller
         return response()->json([
             'success' => true,
             'data' => $apiKey,
-        ]);
+        ], 200);
     }
 }
